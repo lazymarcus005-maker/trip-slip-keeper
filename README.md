@@ -34,3 +34,7 @@ Copy `.env.example` to `.env.local` for overrides. Defaults use local SQLite, of
 - `npm run db:migrate` — apply SQLite migrations
 - `npm run db:seed` — idempotently add demo data
 - `npm run test` — unit and integration tests
+
+## Deploy for free (Vercel + Turso)
+
+For a step-by-step production setup, see [docs/DEPLOYMENT_FREE_OPTION_A.md](docs/DEPLOYMENT_FREE_OPTION_A.md). Configure `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` to use Turso; without them the app keeps using local SQLite. For Gemini, set `AI_PROVIDER=gemini`, `GEMINI_API_KEY`, and optionally `GEMINI_MODEL` (default: `gemini-3.5-flash-lite`). On Vercel, set `LOCAL_STORAGE_DIR=/tmp/drive` for the optional local cache and keep uploads at or below 4 MB (`MAX_UPLOAD_BYTES=4000000`).

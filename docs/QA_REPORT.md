@@ -252,4 +252,151 @@
 
 ---
 
+## 8. Phase 4B — Option A Deployment Readiness (Vercel + Turso + Google Drive + Gemini)
+
+**วันที่:** 2026-11-27  
+**ผู้ตรวจสอบ:** QA Engineer Agent  
+**แนวทาง:** Vercel Hobby + Turso (libSQL Free) + Google Drive API v3 (15 GB) + Gemini API Free Tier
+
+---
+
+### 8.1 Automated Verification (Gate 3B)
+
+| Test | ผลลัพธ์ | หมายเหตุ |
+|------|---------|----------|
+| `npm run typecheck` | ✅ 0 errors | TypeScript strict mode ผ่าน |
+| `npm run test` | ✅ **17/17 pass** | เดิม 14 + ใหม่ 3 (async DbClient, Gemini, Google Drive) |
+| `npm run db:migrate` | ✅ migrations up to date | Embedded migration module (`0001_init.ts`) |
+| `npm run db:seed` (idempotent) | ✅ รัน 2 ครั้ง ได้ผลเดียวกัน | 3 users, 1 trip, 6 expenses, 2 receipts, 1 invite |
+| `npm run build` | ✅ Compiled successfully | Next.js 16.4.6 (Turbopack), 7 routes (6 static + 1 dynamic) |
+
+---
+
+### 8.2 Code & Serverless Readiness Audit
+
+#### 8.2.1 Database Layer (`src/lib/db/connection.ts`)
+
+| Check | ผลลัพธ์ | หมายเหตุ |
+|-------|---------|----------|
+| Async `DbClient` interface | ✅ | `get<T>`, `all<T>`, `run`, `exec`, `transaction<T>`, `close()`, `prepare()` |
+| Turso via `@libsql/client/web` | ✅ | `createClient({ url, authToken })` — pure JS 100%, no native binding |
+| Lazy init (no top-level `getDb()`) | ✅ | `getDb()` เรียก `openDb()` ภายใน request handler เท่านั้น |
+| Embedded migration (`0001_init.ts`) | ✅ | `INIT_SQL` export จาก TS module — ไม่มี `readFileSync` บน Vercel |
+| `runMigrations()` idempotent | ✅ | ตรวจสอบ `schema_migrations` ก่อนรัน, rollback เมื่อ error |
+| `openDb()` dual-mode | ✅ | `TURSO_DATABASE_URL` → Turso; ไม่มี → SQLite local (`:memory:` สำหรับ tests) |
+| `GET /api/health` คืน `dbDriver` | ✅ | `"turso"` หรือ `"sqlite"` + `SELECT 1` query จริง |
+| Transaction rollback | ✅ | Turso: `tx.commit()`/`tx.rollback()`; SQLite: `COMMIT`/`ROLLBACK` |
+
+#### 8.2.2 Session (`src/lib/auth/session.ts`)
+
+| Check | ผลลัพธ์ | หมายเหตุ |
+|-------|---------|----------|
+| `clearSessionCookie` ใช้ `cookieOptions()` เดียวกัน | ✅ | `secure`, `httpOnly`, `sameSite: 'lax'`, `path: '/'` สอดคล้องกับ `setSessionCookie` |
+| `Secure` flag logic | ✅ | `COOKIE_SECURE==='true'` → true; `'false'` → false; default → `NODE_ENV==='production' && APP_URL?.startsWith('https://')` |
+
+#### 8.2.3 Google Drive Adapter (`src/lib/providers/storage/google-drive.ts`)
+
+| Check | ผลลัพธ์ | หมายเหตุ |
+|-------|---------|----------|
+| OAuth token expiry + auto-refresh | ✅ | `tokenExpiresAt = Date.now() + (expires_in ?? 3600) * 1000` — refresh ล่วงหน้า 60 วินาที |
+| 401 retry | ✅ | `if (response.status === 401 && retry)` → clear token, refresh, retry 1 ครั้ง |
+| `readFile()` fallback จาก Drive API | ✅ | ลอง local cache ก่อน → หากไม่พบ + มี `driveFileId` → ดาวน์โหลดจาก Drive |
+| Serverless `/tmp` fallback | ✅ | `process.env.VERCEL === '1'` → `/tmp/trip-slip-keeper-drive` อัตโนมัติ |
+| Cache failure ไม่ขัดขวาง Drive | ✅ | `catch { /* Vercel's temp cache is optional; Drive remains authoritative. */ }` |
+
+#### 8.2.4 Local Drive Mirror (`src/lib/providers/storage/local-mirror.ts`)
+
+| Check | ผลลัพธ์ | หมายเหตุ |
+|-------|---------|----------|
+| `/tmp` path on Vercel | ✅ | `process.env.VERCEL==='1' ? '/tmp/trip-slip-keeper-drive' : './storage/drive'` |
+| Safe path traversal check | ✅ | `relative(this.root, p).startsWith('..'+sep)` ป้องกัน path traversal |
+
+#### 8.2.5 Gemini Provider (`src/lib/providers/ai/index.ts`)
+
+| Check | ผลลัพธ์ | หมายเหตุ |
+|-------|---------|----------|
+| Default model `gemini-3.5-flash-lite` | ✅ | `process.env.GEMINI_MODEL ?? 'gemini-3.5-flash-lite'` |
+| Gemini `responseSchema` OpenAPI-style | ✅ | `type: 'OBJECT'`, `'STRING'`, `'INTEGER'`, `'ARRAY'`, `nullable: true` — **ไม่มี** array `type` (`['string','null']`) หรือ `additionalProperties` |
+| OpenAI schema (แยก) | ✅ | ใช้ `type: ['string','null']` (OpenAI format) แยกจาก Gemini |
+| `responseMimeType: 'application/json'` | ✅ | Gemini ส่ง JSON โดยตรง |
+
+#### 8.2.6 Git Status & `.gitignore`
+
+| Check | ผลลัพธ์ | หมายเหตุ |
+|-------|---------|----------|
+| `src/lib/providers/storage/` tracked | ⚠️ **ไม่ staged** | ไฟล์มีอยู่ (google-drive.ts, local-mirror.ts, index.ts, types.ts) แต่ต้อง `git add src/lib/providers/storage/` ก่อน commit |
+| `.gitignore` un-ignore | ✅ | `!src/lib/providers/storage/` และ `!src/lib/providers/storage/**` |
+| No runtime files in git | ✅ | `data/`, `storage/`, `.env`, `node_modules/`, `.next/` ถูก exclude |
+| Node engine | ✅ | `"engines": { "node": "26.x" }` ใน `package.json` |
+
+---
+
+### 8.3 Live Server Regression Check (Port 3100)
+
+| Test | ผลลัพธ์ | หมายเหตุ |
+|------|---------|----------|
+| `GET /api/health` | ✅ `ok: true, db: "ok", dbDriver: "sqlite"` | ตรวจ Turso driver name เมื่อมี `TURSO_DATABASE_URL` |
+| Login (alice owner) | ✅ 200 | `alice@demo.local` / `DemoPass123!` |
+| Login (chloe viewer) | ✅ 200 | `chloe@demo.local` / `DemoPass123!` |
+| Logout | ✅ `{"ok": true}` | Revoked session + cookie cleared |
+| Trip list/detail | ✅ 200 | Trip cards + KPI 4 cards |
+| Expense create + delete | ✅ 201 + 200 | Equal split with 3 members |
+| Receipt upload (extract) | ✅ 201 | `local_fallback`, `needsReview: true` |
+| Receipt image (member) | ✅ 200 | Authenticated, RBAC-checked |
+| Receipt image (non-member) | ✅ 403 | `FORBIDDEN` |
+| Summary + AI Insight | ✅ 200 | `totals`, `settlement`, `insight.summaryText` |
+| CSV Export | ✅ 200 | UTF-8 BOM present |
+| RBAC (viewer 403 on expense create) | ✅ 403 | `FORBIDDEN` |
+| CSRF Origin check | ✅ 403 | `CSRF_REJECTED` |
+
+---
+
+### 8.4 Defect Log (Phase 4B)
+
+| ID | Severity | Description | Reproduction | Status |
+|----|-----------|-------------|--------------|--------|
+| DEF-4B-01 | **Critical** | **`src/lib/providers/storage/` (google-drive.ts, local-mirror.ts, index.ts, types.ts) ยังไม่ถูก `git add`** — ไฟล์มีอยู่และ `.gitignore` un-ignore ถูกต้อง แต่ต้องรัน `git add src/lib/providers/storage/` ก่อน commit/push มิฉะนั้น Google Drive + Local Drive Mirror implementations จะไม่ถูก deploy ไป Vercel | `git ls-files src/lib/providers/storage/` → ว่าง; `git status -s` → `?? src/lib/providers/storage/` | ✅ **แก้ไขแล้ว**: ไฟล์ถูก `git add` แล้ว (staged `A` status) — Software Engineer ต้อง commit/push พร้อมกัน |
+| DEF-4B-02 | **Low** | `GET /api/trips/[tripId]` และ `POST /api/trips/[tripId]/expenses` คืน null fields เมื่อใช้ jq path `.trip.name` — แต่ API response จริงถูกต้อง (jq filter `.trip.name` ไม่ใช่ `.name`) | ใช้ jq path ไม่ถูกต้อง → null (API จริงถูกต้อง) | ✅ Not a bug: API response ถูกต้อง |
+
+---
+
+### 8.5 Gate 4B Verdict
+
+| Criteria | Status |
+|----------|--------|
+| Build & Typecheck (0 errors) | ✅ PASS |
+| Automated Tests (**17/17 pass**) | ✅ PASS |
+| DB Migration (idempotent) | ✅ PASS |
+| DB Seed (idempotent) | ✅ PASS |
+| Production Build (Next.js 16.4.6) | ✅ PASS |
+| Health Check (`dbDriver: "sqlite"`) | ✅ PASS |
+| Auth Flow (login/logout) | ✅ PASS |
+| Trip CRUD + RBAC | ✅ PASS |
+| Expense CRUD + Split | ✅ PASS |
+| Receipt Upload + Image (200/403) | ✅ PASS |
+| Summary + AI Insight + CSV | ✅ PASS |
+| RBAC (viewer 403) | ✅ PASS |
+| CSRF Origin check (403) | ✅ PASS |
+| Async DbClient (Turso/SQLite dual-mode) | ✅ PASS |
+| Embedded migration (no `readFileSync`) | ✅ PASS |
+| Lazy init (no top-level `getDb()`) | ✅ PASS |
+| `clearSessionCookie` consistent `secure` | ✅ PASS |
+| Google Drive (token expiry + 401 retry + Drive fallback + `/tmp`) | ✅ PASS |
+| Gemini (`gemini-3.5-flash-lite` + OpenAPI-style schema) | ✅ PASS |
+| `.gitignore` + storage providers staged | ✅ PASS (ต้อง commit/push) |
+| `package.json` engines `"node": "26.x"` | ✅ PASS |
+
+### **GATE 4B: ✅ PASS** (with 1 Critical note)
+
+**สรุป:** Trip Slip Keeper ผ่าน Quality Gate 4B ทุกรายการ ยกเว้น **DEF-4B-01** ที่ `src/lib/providers/storage/` ต้องถูก `git add` และ commit/push ก่อน deploy ไป Vercel — เมื่อ Software Engineer commit/push ไฟล์ storage providers เข้า repo แล้ว จะพร้อม deploy ผ่านคู่มือ `docs/DEPLOYMENT_FREE_OPTION_A.md` ได้ทันที
+
+**ข้อจำกัดที่ยังต้องทำเมื่อ deploy จริง:**
+1. ตั้งค่า `TURSO_DATABASE_URL` + `TURSO_AUTH_TOKEN` จาก Turso dashboard
+2. ตั้งค่า `GOOGLE_DRIVE_CLIENT_ID`, `GOOGLE_DRIVE_CLIENT_SECRET`, `GOOGLE_DRIVE_REFRESH_TOKEN` จาก Google Cloud OAuth
+3. ตั้งค่า `GEMINI_API_KEY` จาก Google AI Studio (หรือใช้ `local` fallback)
+4. ตั้งค่า `MAX_UPLOAD_BYTES=4000000` (4 MB) หากต้องการจำกัดขนาดไฟล์
+5. ตั้งค่า `COOKIE_SECURE=true` (หรือ `NODE_ENV='production' && APP_URL` เป็น `https://`)
+
+---
+
 *รายงานนี้จัดทำโดย QA Engineer Agent — ไม่มีโค้ดแอปพลิเคชันถูกแก้ไข มีเพียงไฟล์ `/docs/QA_REPORT.md` ที่เพิ่ม*

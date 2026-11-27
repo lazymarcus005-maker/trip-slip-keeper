@@ -2,6 +2,8 @@ node_modules/
 .next/
 data/
 storage/
+!src/lib/providers/storage/
+!src/lib/providers/storage/**
 .env
 .env.local
 coverage/

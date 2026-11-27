@@ -1,0 +1,2 @@
+import {LocalDriveMirror} from './local-mirror';import {GoogleDriveAdapter} from './google-drive';
+export function getStorage(){const oauth=process.env.GOOGLE_DRIVE_REFRESH_TOKEN&&process.env.GOOGLE_DRIVE_CLIENT_ID&&process.env.GOOGLE_DRIVE_CLIENT_SECRET; if(process.env.STORAGE_PROVIDER==='google_drive'&&(process.env.GOOGLE_DRIVE_ACCESS_TOKEN||oauth))return new GoogleDriveAdapter();return new LocalDriveMirror();}

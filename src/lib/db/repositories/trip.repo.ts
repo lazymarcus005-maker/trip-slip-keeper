@@ -1,7 +1,6 @@
 import { getDb } from '../connection';
-const table = 'trips';
 export const tripRepository = {
-  findById(id: string) { return getDb().prepare(`SELECT * FROM ${table} WHERE id=?`).get(id); },
-  listByTrip(tripId: string) { return getDb().prepare(`SELECT * FROM ${table} WHERE trip_id=?`).all(tripId); },
-  remove(id: string) { return getDb().prepare(`DELETE FROM ${table} WHERE id=?`).run(id); }
+  async findById(id: string) { return (await getDb()).get(`SELECT * FROM trips WHERE id=?`, id); },
+  async listByTrip(tripId: string) { return (await getDb()).all(`SELECT * FROM trips WHERE trip_id=?`, tripId); },
+  async remove(id: string) { return (await getDb()).run(`DELETE FROM trips WHERE id=?`, id); }
 };
