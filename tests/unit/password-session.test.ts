@@ -1,0 +1,3 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {hashPassword,verifyPassword} from '../../src/lib/auth/password';import {hashSessionToken} from '../../src/lib/auth/session';
+test('scrypt hash verifies correctly and rejects wrong password',async()=>{const h=await hashPassword('DemoPass123!');assert.equal(await verifyPassword('DemoPass123!',h),true);assert.equal(await verifyPassword('incorrect',h),false);});
+test('session token hashes are deterministic SHA-256 digests',()=>{assert.equal(hashSessionToken('token').length,64);assert.equal(hashSessionToken('token'),hashSessionToken('token'));assert.notEqual(hashSessionToken('token'),hashSessionToken('other'));});
